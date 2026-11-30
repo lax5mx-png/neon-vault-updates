@@ -1,8 +1,8 @@
 {
  "content": {
-  "v": 18,
+  "v": 19,
   "url": "https://raw.githubusercontent.com/lax5mx-png/neon-vault-updates/main/dealscout/index.html",
-  "sha256": "dcd0b95c6b69199d85ff76ac6005eb1c51ecbc40678d6ded6e2255f6cf1c4363",
+  "sha256": "b9fe59f962f1de8b7816aaddb9fad01e21eda60e2754cd42685c9f863109657a",
   "minVc": 2
  },
  "apk": {
@@ -12,5 +12,5 @@
   "sha256": "e5a28fb660eaffdbab9f7f3236e01a599d4a3a20e7322aabd35a5938e7a69d1d",
   "size": 139255
  },
- "notes": "DealScout now checks whether key shops (Gamebillet, Fanatical, GreenManGaming, Gamesplanet, IndieGala, WinGameStore, GamersGate, DreamGame) still have keys. Sold-out deals are hidden from the deals lists, marked Sold out on game pages, and best prices on My list and Games like your list skip them."
+ "notes": "Discounts now show how far below a game's USUAL price it is, not the store's list price. The usual price is what it sold for on most days of the past year at the cheapest of your stores (from IsThereAnyDeal's price history). Shown on every deal, game page, My list and Games like your list; games at their normal price say so."
 }
