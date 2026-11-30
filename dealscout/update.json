@@ -1,8 +1,8 @@
 {
  "content": {
-  "v": 22,
+  "v": 23,
   "url": "https://raw.githubusercontent.com/lax5mx-png/neon-vault-updates/main/dealscout/index.html",
-  "sha256": "6cca2277e02a2ca4ec1e77c8dd96c0706c20d543c0f01a16d410e7bb304aedba",
+  "sha256": "39406bdf3474e84966a64724c295b4753e84f45c00aec6c2f6c75ab7204d525c",
   "minVc": 2
  },
  "apk": {
@@ -12,5 +12,5 @@
   "sha256": "e5a28fb660eaffdbab9f7f3236e01a599d4a3a20e7322aabd35a5938e7a69d1d",
   "size": 139255
  },
- "notes": "Fixed usual prices coming out too low (and deals showing as above usual): the usual price is now the typical price across the stores selling a game on most days of the past year, instead of the single cheapest key shop. Usual prices are recalculated."
+ "notes": "Deals you can usually get for the same price or less somewhere else no longer show up as deals. Every card now says the price you can usually get the game for and at which store (e.g. usually $14.99 at Fanatical), and the discount is measured against that."
 }

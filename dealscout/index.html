@@ -304,6 +304,7 @@ button.more{color:var(--acc);font-weight:800;font-size:14px;padding:6px 0}
 .pb3 .pd{align-items:flex-end}.pb3 .pd b{font-size:22px}
 .pbox.good .pd b{color:var(--good)}.pbox.wait .pd b{color:var(--warn)}
 .pbox p{margin:10px 0 0;font-size:14.5px;line-height:1.35}
+.pb3 small.pbs{font-size:12px;color:var(--mute)}
 .pbf{font-size:12.5px;color:var(--mute);margin-top:6px}
 .vline{display:flex;flex-direction:column;gap:2px;margin-top:10px;padding:10px 14px;border-radius:12px;background:var(--soft)}
 .vline.g{background:var(--goodbg)}.vline.g b{color:var(--good)}.vline.w{background:var(--warnbg)}.vline.w b{color:var(--warn)}.vline.b{background:var(--badbg)}.vline.b b{color:var(--bad)}
@@ -748,6 +749,7 @@ function cardHidden(el) {
   if (S.hideOwned && isOwned(el.dataset.app, el.dataset.title, el.dataset.game)) return true;
   if ((S.nope || []).some(x => x.id === el.dataset.game)) return true;
   if (el.dataset.deal && stockOut(el.dataset.deal)) return true;
+  if (el.dataset.feed && notADeal(DEAL[el.dataset.deal])) return true;
   if (S.hideNo && c && !c.none && verdict(c).k === 'b') return true;
   if (S.genres.length && genreOk(k) !== true) return true;
   return false;
@@ -777,7 +779,7 @@ async function itadHistory(appid, title, gid) {
   const since = new Date(Date.now() - 3 * 365 * 864e5).toISOString().slice(0, 10) + 'T00:00:00Z'; // whole days, so the saved copy is reused
   const h = await cached(ITAD + 'games/history/v2?key=' + key + '&id=' + lk.game.id + '&country=US&since=' + encodeURIComponent(since), 12 * 36e5, true);
   if (!Array.isArray(h)) return null;
-  const y = yearAvg(h); if (y && gid) { const had = TAVG[gid]; TAVG[gid] = {a:Math.round(y.avg * 100) / 100, n:y.n, t:Date.now()}; saveTavg(); if (!had && curGame && curGame.id === gid && sheetMode === 'game') setTimeout(renderGame, 0); }
+  const y = yearAvg(h); if (y && gid) { const had = TAVG[gid]; TAVG[gid] = {a:Math.round(y.best * 100) / 100, m:Math.round(y.avg * 100) / 100, s:y.shop, n:y.n, t:Date.now()}; saveTavg(); if (!had && curGame && curGame.id === gid && sheetMode === 'game') setTimeout(renderGame, 0); }
   // build "best price across stores" over time
   const ev = h.filter(x => x && x.deal && x.deal.price).map(x => ({t:Date.parse(x.timestamp), shop:x.shop ? x.shop.name : '', p:+x.deal.price.amount, reg:x.deal.regular ? +x.deal.regular.amount : null})).filter(x => x.t).sort((a, b) => a.t - b.t);
   const cur = {}, regs = {}, pts = [];
@@ -979,17 +981,21 @@ function yearAvg(h) {
   const days = [];
   for (let t = from + 432e5; t < now; t += 864e5) {
     const ps = [];
-    for (const sh of shops) { if (t < sh.start) continue; while (sh.i < sh.ev.length && sh.ev[sh.i].t <= t) sh.cur = sh.ev[sh.i++].p; ps.push(sh.cur); }
+    for (const sh of shops) { if (t < sh.start) continue; while (sh.i < sh.ev.length && sh.ev[sh.i].t <= t) sh.cur = sh.ev[sh.i++].p; ps.push(sh.cur); (sh.days = sh.days || []).push(sh.cur); }
     if (ps.length) { ps.sort((a, b) => a - b); const h = ps.length >> 1; days.push(ps.length % 2 ? ps[h] : (ps[h - 1] + ps[h]) / 2); }
   }
   if (days.length < 30) return null;                                                // too new to know its usual price
   days.sort((a, b) => a - b);
   const mid = days.length >> 1, usual = days.length % 2 ? days[mid] : (days[mid - 1] + days[mid]) / 2;
-  return {avg:usual, n:shops.length, days:days.length};
+  // each store's own usual price (its price on most days); the cheapest of those is the price you can usually get it for
+  const med = a => { a = a.slice().sort((x, y) => x - y); const h = a.length >> 1; return a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2; };
+  let best = null, bestShop = '';
+  for (const k in by) { const sh = shops.find(x => x.ev === by[k]); if (sh && sh.days && sh.days.length >= 30) { const m = med(sh.days); if (best === null || m < best) { best = m; bestShop = k; } } }
+  return {avg:usual, n:shops.length, days:days.length, best:best === null ? usual : best, shop:bestShop};
 }
-let TAVG = lsGet('tavg.v3') || {};
+let TAVG = lsGet('tavg.v4') || {};
 for (const k in TAVG) if (Date.now() - TAVG[k].t > 3 * 864e5) delete TAVG[k];
-let tavgT = 0; const saveTavg = () => { clearTimeout(tavgT); tavgT = setTimeout(() => lsSet('tavg.v3', TAVG), 500); };
+let tavgT = 0; const saveTavg = () => { clearTimeout(tavgT); tavgT = setTimeout(() => lsSet('tavg.v4', TAVG), 500); };
 const histSince = () => new Date(Date.now() - 456 * 864e5).toISOString().slice(0, 10) + 'T00:00:00Z';
 async function fetchYear(d) {
   // returns true when done (saved or nothing to find), false when asked to slow down
@@ -998,7 +1004,7 @@ async function fetchYear(d) {
   if (!id && d.title) { const lk = await cached(ITAD + 'games/lookup/v1?key=' + key + '&title=' + encodeURIComponent(cleanTitle(d.title)), 7 * 864e5, true); id = lk && lk.found && lk.game ? lk.game.id : null; }
   if (!id) { TAVG[d.gameID] = {a:0, n:0, t:Date.now()}; return true; }
   const y = yearAvg(await get(ITAD + 'games/history/v2?key=' + key + '&id=' + id + '&country=US&since=' + histSince()));
-  TAVG[d.gameID] = y ? {a:Math.round(y.avg * 100) / 100, n:y.n, t:Date.now()} : {a:0, n:0, t:Date.now()};
+  TAVG[d.gameID] = y ? {a:Math.round(y.best * 100) / 100, m:Math.round(y.avg * 100) / 100, s:y.shop, n:y.n, t:Date.now()} : {a:0, n:0, t:Date.now()};
   return true;
 }
 async function yearAverages(deals, progress) {
@@ -1040,14 +1046,14 @@ async function runYearQueue() {
       if (TAVG[d.gameID]) continue;
       try { await fetchYear(d); }
       catch (e) { if (/429/.test(String(e))) { itadCool = Date.now() + 150000; bgQ.unshift(d); continue; } TAVG[d.gameID] = {a:0, n:0, t:Date.now()}; }
-      saveTavg(); refreshCard(d); yearStat();
+      saveTavg(); refreshCard(d); yearStat(); if (view === 'deals' && !searchMode) { clearTimeout(runYearQueue.m); runYearQueue.m = setTimeout(maybeMore, 800); }
       if (!bgQ.length) resortShown();
       await wait(450);
     } }));
   bgOn = false; yearStat();
 }
 function refreshCard(d) {
-  document.querySelectorAll('.deal[data-game="' + d.gameID + '"]').forEach(el => { if (el.dataset.now != null && !el.dataset.deal) { const r = el.querySelector('.right'); if (r) r.innerHTML = offHtml(el.dataset.now, usualOf(d.gameID), 0, d.gameID); return; } if (!DEAL[el.dataset.deal] && !d.salePrice) return; const sc = el.dataset.sc, h = dealCard(DEAL[el.dataset.deal] || d); el.outerHTML = sc ? h.replace('<button class="deal"', `<button class="deal" data-sc="${sc}"`) : h; });
+  document.querySelectorAll('.deal[data-game="' + d.gameID + '"]').forEach(el => { if (el.dataset.now != null && !el.dataset.deal) { const r = el.querySelector('.right'); if (r) r.innerHTML = offHtml(el.dataset.now, usualOf(d.gameID), 0, d.gameID); return; } if (!DEAL[el.dataset.deal] && !d.salePrice) return; const sc = el.dataset.sc, keepAll = inAll; inAll = !el.closest('#dlist'); const h = dealCard(DEAL[el.dataset.deal] || d); inAll = keepAll; el.outerHTML = sc ? h.replace('<button class="deal"', `<button class="deal" data-sc="${sc}"`) : h; });
   if (view === 'watch') { clearTimeout(refreshCard.w); refreshCard.w = setTimeout(() => { if (view === 'watch') renderWatch(false); }, 600); }
   if (view === 'list') { clearTimeout(refreshCard.t); refreshCard.t = setTimeout(() => { if (view === 'list') renderList(false); }, 600); }
   if (curGame && sheetOpen && curGame.id === d.gameID) renderGame();
@@ -1063,6 +1069,9 @@ function resortShown() {
 function baseline(d) { const t = TAVG[d.gameID]; if (t && t.n && t.a > 0) return {avg:t.a, n:t.n, year:true}; const a = AVG[d.gameID]; if (a && a.n >= 2 && a.avg > 0) return {avg:a.avg, n:a.n, year:false}; return null; }
 function realOff(d) { const b = baseline(d); if (!b) return null; return Math.max(0, Math.round((1 - (+d.salePrice) / b.avg) * 100)); }
 const usualOf = gid => { const t = TAVG[gid]; return t && t.n && t.a > 0 ? t.a : null; };
+const usualShop = gid => { const t = TAVG[gid]; return t && t.s ? t.s : ''; };
+// not a real deal: some store usually sells it for this price or less
+const notADeal = d => { const u = d && usualOf(d.gameID); return !!u && +d.salePrice > 0 && +d.salePrice >= u * 0.95; };
 const offVs = (now, usual) => usual ? Math.max(0, Math.round((1 - (+now) / usual) * 100)) : null;
 const byReal = (x, y) => { const a = realOff(x), b = realOff(y); if (a === null || b === null) return (a === null) - (b === null) || (+y.savings) - (+x.savings); return b - a || (+y.savings) - (+x.savings); };
 function renderPresets() {
@@ -1214,18 +1223,20 @@ const dealScore = d => {
 };
 const gradeTag = gr => gr ? `<span class="grade ${gr.c}" title="${esc(gr.why)}">${gr.g}${gr.s != null ? `<small>${gr.s}</small>` : ''}</span>` : '';
 // the price block on every card: the discount (vs the usual price), today's price, and what it usually costs
+const shortShop = n => String(n).replace(/ (US|Store|Games Store)$/i, '').replace(/^Epic Game.*/i, 'Epic').replace(/^GreenManGaming|^Green Man Gaming/i, 'GMG').replace(/^Humble.*/i, 'Humble');
 function offHtml(now, usual, listOff, gid) {
   now = +now;
   if (usual) { const ro = offVs(now, usual), above = now > usual * 1.02;
-    return (ro > 0 ? `<span class="off">-${ro}%</span>` : `<span class="off none">${above ? 'Above usual' : 'No deal'}</span>`) + `<span class="price${now === 0 ? ' free' : ''}">${money(now)}</span><span class="was avg">usually ${money(usual)}</span>`; }
+    return (ro > 0 ? `<span class="off">-${ro}%</span>` : `<span class="off none">Not a deal</span>`) + `<span class="price${now === 0 ? ' free' : ''}">${money(now)}</span><span class="was avg">usually ${money(usual)}${usualShop(gid) ? ' at ' + esc(shortShop(usualShop(gid))) : ''}</span>`; }
   const checking = S.itadKey && !TAVG[gid];
   return (listOff ? `<span class="off none">${checking ? '…' : '-' + listOff + '%'}</span>` : '') + `<span class="price${now === 0 ? ' free' : ''}">${money(now)}</span>` + (checking ? '<span class="was avg">checking usual price</span>' : listOff ? '<span class="was avg">off list price</span>' : '');
 }
 function dealCard(d) {
   const k = ckey(d.steamAppID, d.title);
-  const hidden = cardHidden({dataset:{ck:k, app:d.steamAppID || '', title:d.title, game:d.gameID, deal:d.dealID}}), own = isOwned(d.steamAppID, d.title, d.gameID);
+  DEAL[d.dealID] = d; const feed = !searchMode && !inAll;
+  const hidden = cardHidden({dataset:{ck:k, app:d.steamAppID || '', title:d.title, game:d.gameID, deal:d.dealID, feed:feed ? '1' : ''}}), own = isOwned(d.steamAppID, d.title, d.gameID);
   const sale = +d.salePrice, p = +d.steamRatingPercent; DEAL[d.dealID] = d;
-  return `<button class="deal" data-game="${d.gameID}" data-deal="${esc(d.dealID)}" data-app="${d.steamAppID || ''}" data-ck="${esc(k)}" data-title="${esc(d.title)}"${hidden ? ' style="display:none"' : ''}>
+  return `<button class="deal"${feed ? ' data-feed="1"' : ''} data-game="${d.gameID}" data-deal="${esc(d.dealID)}" data-app="${d.steamAppID || ''}" data-ck="${esc(k)}" data-title="${esc(d.title)}"${hidden ? ' style="display:none"' : ''}>
     <div class="img"><img loading="lazy" src="${esc(img(d.steamAppID, d.thumb))}" onerror="if(this.dataset.f){this.style.visibility='hidden'}else{this.dataset.f=1;this.src='${esc(d.thumb)}'}" alt=""></div>
     <div class="mid"><div class="t">${esc(d.title)}</div><div class="st">${own ? '<b class="own">✓ Owned</b> · ' : ''}${esc((STORES[d.storeID] || {name:'Store'}).name)}${p ? ` · <span class="${p >= 80 ? 'r-hi' : p >= 60 ? 'r-mid' : 'r-lo'}">${p}% liked</span>` : ''}</div><div class="meta" data-vapp="${esc(k)}">${vtag(k)}</div></div>
     <div class="right">${offHtml(sale, usualOf(d.gameID), Math.round(+d.savings), d.gameID)}</div></button>`;
@@ -1357,10 +1368,10 @@ function renderGame() {
       const u = usualOf(curGame.id), now = +best.price, ro = offVs(now, u), lowP = low ? +low.price : null, checking = S.itadKey && !TAVG[curGame.id];
       const above = u && now > u * 1.02, free = now === 0;
       const say = free ? ['Free right now.', 'Grab it while it lasts.'] : atLow ? ['Lowest price ever.', u ? 'Great time to buy.' : ''] : !u ? (checking ? ['Checking what it usually costs…', ''] : ['', 'Not enough price history to know its usual price.'])
-        : above ? ['Wait.', 'It usually sells for ' + money(u) + ', so this is more than normal.'] : ro >= 40 ? ['Good time to buy.', ro + '% below what it usually costs.'] : ro >= 15 ? ['Decent deal.', 'A bit below its usual price.'] : ['Not really on sale.', 'This is about its normal price.'];
-      const cls = free || atLow || ro >= 40 ? 'good' : above ? 'wait' : ro >= 15 ? 'ok' : 'meh';
+        : now >= u * 0.98 ? ['Not a deal.', 'You can usually get it for ' + money(u) + (usualShop(curGame.id) ? ' at ' + shortShop(usualShop(curGame.id)) : '') + (now > u * 1.02 ? ', less than this.' : '.')] : ro >= 40 ? ['Good time to buy.', ro + '% below what it usually costs.'] : ro >= 15 ? ['Decent deal.', 'A bit below its usual price.'] : ['Not really on sale.', 'This is about its normal price.'];
+      const cls = free || atLow || ro >= 40 ? 'good' : u && now >= u * 0.98 ? 'wait' : ro >= 15 ? 'ok' : 'meh';
       return `<div class="pbox ${cls}"><div class="pb3">
-        <div><span>Usually</span><b>${u ? money(u) : checking ? '…' : '—'}</b></div><i>→</i>
+        <div><span>Usually</span><b>${u ? money(u) : checking ? '…' : '—'}</b>${u && usualShop(curGame.id) ? `<small class="pbs">at ${esc(shortShop(usualShop(curGame.id)))}</small>` : ''}</div><i>→</i>
         <div><span>Now</span><b class="now">${money(now)}</b></div>
         <div class="pd"><span>Discount</span><b>${free ? 'Free' : ro > 0 ? '-' + ro + '%' : u ? 'None' : '…'}</b></div></div>
         ${say[0] || say[1] ? `<p><b>${esc(say[0])}</b> ${esc(say[1])}</p>` : ''}
