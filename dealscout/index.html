@@ -314,6 +314,21 @@ button.more{color:var(--acc);font-weight:800;font-size:14px;padding:6px 0}
 details.more{margin-top:18px;border-top:1px solid var(--line);padding-top:10px}
 details.more summary{font-weight:750;font-size:15px;padding:6px 0;cursor:pointer;color:var(--mute)}
 .prow.dim{opacity:.5}
+.deal{display:grid;grid-template-columns:118px 1fr;column-gap:12px;row-gap:8px}
+.deal .mid{min-width:0}.deal .t{-webkit-line-clamp:2;font-size:15.5px}
+.deal .right{grid-column:1/-1;flex-direction:row;align-items:center;gap:8px;min-width:0;border-top:1px solid var(--line);padding-top:8px}
+.deal .right .was{order:1;flex:1;min-width:0;text-decoration:none;font-size:12.5px;white-space:normal;line-height:1.25}
+.deal .right .price{order:2;font-size:19px}
+.deal .right .off{order:3;font-size:12.5px;padding:3px 8px}
+.deal .meta .tag{max-width:100%}
+.lrow .lo{display:grid;grid-template-columns:96px 1fr;column-gap:11px;row-gap:8px;align-items:start}
+.lrow .t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:15px}
+.lrow .st{white-space:normal;overflow:visible}
+.lrow .meta .tag{white-space:normal;max-width:100%}
+.lrow .right{grid-column:1/-1;flex-direction:row;align-items:center;justify-content:flex-start;gap:8px;min-width:0;padding:8px 0 0;border-top:1px solid var(--line)}
+.lrow .right .was{order:1;flex:1;min-width:0;text-decoration:none;font-size:12.5px;white-space:normal;line-height:1.25;text-align:left}
+.lrow .right .price{order:2;font-size:19px}
+.lrow .right .off{order:3;font-size:12.5px;padding:3px 8px}
 </style>
 </head>
 <body>

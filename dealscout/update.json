@@ -1,8 +1,8 @@
 {
  "content": {
-  "v": 23,
+  "v": 24,
   "url": "https://raw.githubusercontent.com/lax5mx-png/neon-vault-updates/main/dealscout/index.html",
-  "sha256": "39406bdf3474e84966a64724c295b4753e84f45c00aec6c2f6c75ab7204d525c",
+  "sha256": "42822a91386e9bebefc8cade4b422da624e4a454b41438637236b84f7e60af86",
   "minVc": 2
  },
  "apk": {
@@ -12,5 +12,5 @@
   "sha256": "e5a28fb660eaffdbab9f7f3236e01a599d4a3a20e7322aabd35a5938e7a69d1d",
   "size": 139255
  },
- "notes": "Deals you can usually get for the same price or less somewhere else no longer show up as deals. Every card now says the price you can usually get the game for and at which store (e.g. usually $14.99 at Fanatical), and the discount is measured against that."
+ "notes": "Cleaner cards: usual price, current price and discount now sit on their own line under each game, and titles and store names are no longer cut off."
 }
