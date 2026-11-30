@@ -1,8 +1,8 @@
 {
  "content": {
-  "v": 19,
+  "v": 20,
   "url": "https://raw.githubusercontent.com/lax5mx-png/neon-vault-updates/main/dealscout/index.html",
-  "sha256": "b9fe59f962f1de8b7816aaddb9fad01e21eda60e2754cd42685c9f863109657a",
+  "sha256": "24a0927471c0343ee825437049405b2cb28a406dee8929fda778d46519b23b87",
   "minVc": 2
  },
  "apk": {
@@ -12,5 +12,5 @@
   "sha256": "e5a28fb660eaffdbab9f7f3236e01a599d4a3a20e7322aabd35a5938e7a69d1d",
   "size": 139255
  },
- "notes": "Discounts now show how far below a game's USUAL price it is, not the store's list price. The usual price is what it sold for on most days of the past year at the cheapest of your stores (from IsThereAnyDeal's price history). Shown on every deal, game page, My list and Games like your list; games at their normal price say so."
+ "notes": "Cleaner, simpler look. Every deal shows the discount, today's price and what it usually costs. Game pages open with Usually → Now → Discount and a plain answer (Good time to buy / Not really on sale / Wait), then where to buy. Laptop details and the deal grade are tucked under one tap."
 }
