@@ -719,6 +719,7 @@ function cardHidden(el) {
   const k = el.dataset.ck, c = COMPAT[k];
   if (S.hideOwned && isOwned(el.dataset.app, el.dataset.title, el.dataset.game)) return true;
   if ((S.nope || []).some(x => x.id === el.dataset.game)) return true;
+  if (el.dataset.deal && stockOut(el.dataset.deal)) return true;
   if (S.hideNo && c && !c.none && verdict(c).k === 'b') return true;
   if (S.genres.length && genreOk(k) !== true) return true;
   return false;
@@ -829,6 +830,53 @@ function drawHistory() {
   svg.addEventListener('mouseleave', () => { tip.style.display = 'none'; xl.style.display = 'none'; });
 }
 
+/* ---------- key stores can run out of keys: open the store page and look for "out of stock" ---------- */
+// Steam, GOG, Epic, Humble and Ubisoft sell their own games and never run out; key shops (Gamebillet, Fanatical,
+// GreenManGaming, Gamesplanet, IndieGala, WinGameStore, GamersGate, DreamGame) sometimes do.
+const NEVER_OUT = new Set(['1', '7', '8', '11', '13', '25', '31']);
+const STOCK_KEY = 'stock.v1';
+let STOCK = lsGet(STOCK_KEY) || {};
+for (const k in STOCK) if (Date.now() - STOCK[k].t > 12 * 36e5) delete STOCK[k];
+const stockOut = dealID => !!(STOCK[dealID] && STOCK[dealID].s === 'out' && Date.now() - STOCK[dealID].t < 6 * 36e5);
+const needsStock = storeID => !NEVER_OUT.has(String(storeID));
+function stockFrom(html) {
+  const h = String(html || '').slice(0, 600000);
+  const sch = [...h.matchAll(/schema\.org\/(InStock|OutOfStock|SoldOut|Discontinued|PreOrder|LimitedAvailability|OnlineOnly|InStoreOnly)/gi)].map(m => m[1].toLowerCase());
+  if (sch.some(x => /instock|preorder|limited|onlineonly/.test(x))) return 'in';
+  if (sch.some(x => /outofstock|soldout|discontinued/.test(x))) return 'out';
+  const flags = [...h.matchAll(/"(?:in_?stock|isInStock|is_in_stock|available|is_available|isAvailable|soldOut|sold_out|isSoldOut|outOfStock)"\s*:\s*(true|false)/gi)].map(m => (/sold|outofstock/i.test(m[0]) ? m[1] === 'false' : m[1] === 'true'));
+  const text = h.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
+  const outTxt = /\b(out of stock|sold out|currently unavailable|no longer available|not available for purchase|temporarily unavailable|keys? (?:are|is) (?:currently )?unavailable|notify me when (?:it'?s )?(?:back|available))\b/i.test(text);
+  const buyTxt = /\b(add to (?:cart|basket)|buy now|in stock)\b/i.test(text);
+  if (outTxt && !buyTxt) return 'out';
+  if (flags.length && flags.every(f => !f) && !buyTxt) return 'out';
+  if (buyTxt || flags.some(f => f)) return 'in';
+  return '?';
+}
+const stockWait = {}; let stockRT = 0;
+function stockCheck(d) {
+  const id = d.dealID; if (!id || !needsStock(d.storeID)) return Promise.resolve('in');
+  const c = STOCK[id]; if (c && Date.now() - c.t < (c.s === 'in' ? 12 : 6) * 36e5) return Promise.resolve(c.s);
+  if (stockWait[id]) return stockWait[id];
+  return stockWait[id] = getText('https://www.cheapshark.com/redirect?dealID=' + encodeURIComponent(id)).then(stockFrom).catch(() => '?').then(st => {
+    delete stockWait[id]; STOCK[id] = {s:st, t:Date.now()}; lsSet(STOCK_KEY, STOCK);
+    if (st === 'out') onStockOut(id); else if (curGame && sheetOpen && curGame.g.deals.some(x => x.dealID === id)) { clearTimeout(stockRT); stockRT = setTimeout(renderGame, 250); } return st;
+  });
+}
+// cheapest deal that isn't known to be out of keys (checks the key shops it has to, cheapest first)
+async function inStockBest(deals, priceOf) {
+  const ds = deals.slice().sort((a, b) => priceOf(a) - priceOf(b)), on = ds.filter(d => storeOn(d.storeID));
+  for (const d of (on.length ? on : ds)) { if ((await stockCheck(d)) !== 'out') return d; }
+  return null;
+}
+function onStockOut(id) {
+  document.querySelectorAll('.deal[data-deal="' + CSS.escape(id) + '"]').forEach(e => e.style.display = 'none');
+  if (curGame && sheetOpen && curGame.g.deals.some(d => d.dealID === id)) renderGame();
+}
+// deals feed: check the key-shop deals shown, a couple at a time, and hide ones that are out of keys
+const stockQ = []; let stockRun = 0;
+function queueStock(ds) { ds.forEach(d => { if (needsStock(d.storeID) && !STOCK[d.dealID] && !stockQ.some(x => x.dealID === d.dealID)) stockQ.push(d); }); pumpStock(); }
+function pumpStock() { while (stockRun < 2 && stockQ.length) { const d = stockQ.shift(); stockRun++; stockCheck(d).finally(() => { stockRun--; setTimeout(pumpStock, 300); }); } }
 /* ---------- deals list ---------- */
 const PRESETS = {
   best:{label:'Best deals', q:'sortBy=Deal%20Rating'},
@@ -1013,7 +1061,7 @@ async function loadDeals(reset) {
       fresh = data.filter(d => { if (dseen.has(d.gameID)) return false; dseen.add(d.gameID); return true; });
     }
     if (S.sortGrade) fresh.sort((a, b) => dealScore(b).s - dealScore(a).s);
-    $('#dlist').insertAdjacentHTML('beforeend', fresh.map(dealCard).join(''));
+    $('#dlist').insertAdjacentHTML('beforeend', fresh.map(dealCard).join('')); queueStock(fresh.slice(0, 40));
     fresh.forEach(d => requestCompat(d.steamAppID, d.title));
     dcount += fresh.length;
     if (!PRESETS[S.preset].avg) storeAverages(fresh).then(() => { refreshGrades(); if (S.itadKey && S.sortGrade) yearAverages(fresh, () => {}).then(() => refreshGrades()).catch(() => {}); }); else refreshGrades();
@@ -1219,7 +1267,8 @@ function renderGame() {
   loadItadPrices();
   const csKeys = new Set(deals.map(d => shopKey((STORES[d.storeID] || {}).name)));
   const extra = curGame.itad && curGame.itad.rows ? curGame.itad.rows.filter(x => !csKeys.has(shopKey(x.shop))) : [];
-  const csBest = deals.find(d => storeOn(d.storeID)) || deals[0], exBest = extra.slice().sort((a, b) => a.price - b.price)[0];
+  deals.forEach(d => { if (needsStock(d.storeID) && !STOCK[d.dealID]) stockCheck(d); });
+  const csBest = deals.find(d => storeOn(d.storeID) && !stockOut(d.dealID)) || deals.find(d => !stockOut(d.dealID)) || deals[0], exBest = extra.slice().sort((a, b) => a.price - b.price)[0];
   const best = exBest && (!csBest || exBest.price < +csBest.price - 0.004) ? {price:exBest.price, savings:exBest.cut, retailPrice:exBest.regular, shop:exBest.shop} : csBest;
   const low0 = g.cheapestPriceEver, itLow = curGame.itad && curGame.itad.low;
   let low = itLow != null && (!low0 || itLow < +low0.price) ? {price:itLow, date:null} : low0;
@@ -1268,8 +1317,9 @@ function renderGame() {
       : c && c.sid && curGame.raw === null ? '<div class="sec"><h2>Screenshots</h2></div><div class="gal"><div class="gi sk"></div><div class="gi sk"></div><div class="gi sk"></div></div>' : ''}
     <div class="sec"><h2>Prices by store</h2><span>${deals.length + extra.length} ${deals.length + extra.length === 1 ? 'store' : 'stores'}</span></div>
     <div class="ptable">${deals.map(d => { const on = storeOn(d.storeID), s = STORES[d.storeID] || {name:'Store ' + d.storeID};
-      return `<div class="prow${d === best ? ' best' : ''}${on ? '' : ' off'}">${s.icon ? `<img src="${s.icon}" alt="" onerror="this.remove()">` : ''}<div class="s">${esc(s.name)}<small>${+d.savings >= 1 ? '-' + Math.round(+d.savings) + '% off ' + money(d.retailPrice) : 'Full price'}${on ? '' : ' · store switched off'}</small></div>
-      <div class="pp"><b>${money(d.price)}</b></div><button class="btn sm${d === best ? '' : ' ghost'}" data-buy="${esc(d.dealID)}">Buy</button></div>`; }).join('')}
+      const out = stockOut(d.dealID), chk = needsStock(d.storeID) && !STOCK[d.dealID];
+      return `<div class="prow${d === best ? ' best' : ''}${on && !out ? '' : ' off'}">${s.icon ? `<img src="${s.icon}" alt="" onerror="this.remove()">` : ''}<div class="s">${esc(s.name)}<small>${out ? '<b style="color:var(--bad)">Out of keys right now</b>' : (+d.savings >= 1 ? '-' + Math.round(+d.savings) + '% off ' + money(d.retailPrice) : 'Full price') + (chk ? ' · checking stock…' : '')}${on ? '' : ' · store switched off'}</small></div>
+      <div class="pp"><b${out ? ' style="text-decoration:line-through;opacity:.6"' : ''}>${money(d.price)}</b></div><button class="btn sm${d === best ? '' : ' ghost'}" data-buy="${esc(d.dealID)}">${out ? 'Sold out' : 'Buy'}</button></div>`; }).join('')}
       ${extra.sort((a, b) => a.price - b.price).map(x => `<div class="prow${best && best.shop === x.shop ? ' best' : ''}"><span class="itx">${esc(x.shop.slice(0, 1))}</span><div class="s">${esc(x.shop)}<small>${x.cut >= 1 ? '-' + x.cut + '% off ' + money(x.regular) : 'Full price'}${x.drm ? ' · ' + esc(x.drm) : ''}${x.voucher ? ' · code ' + esc(x.voucher) : ''} · via IsThereAnyDeal</small></div>
       <div class="pp"><b>${money(x.price)}</b></div><button class="btn sm${best && best.shop === x.shop ? '' : ' ghost'}" data-open="${esc(x.url)}">Buy</button></div>`).join('')}</div>
     ${S.itadKey ? (curGame.itad === null ? '<p class="note">Checking more stores on IsThereAnyDeal…</p>' : curGame.itad && curGame.itad.err ? `<p class="note">${curGame.itad.err === 'needs-update' ? 'Update DealScout to see more stores from IsThereAnyDeal.' : /40[13]/.test(curGame.itad.err) ? 'IsThereAnyDeal rejected your API key. Check it in Settings.' : 'Couldn’t reach IsThereAnyDeal for more stores.'}</p>` : curGame.itad && !curGame.itad.none ? `<p class="note">${extra.length ? extra.length + ' more ' + (extra.length === 1 ? 'store' : 'stores') + ' from IsThereAnyDeal.' : 'IsThereAnyDeal found no other stores selling it.'}</p>` : '') : '<p class="note">Add a free IsThereAnyDeal key in Settings to compare more stores, like the Microsoft Store and Battle.net.</p>'}
@@ -1378,7 +1428,7 @@ async function loadFree() {
 
 /* ---------- my list (games to get) ---------- */
 const onList = id => S.list.some(x => x.id === id);
-function bestDeal(g) { const ds = g.deals.slice().sort((a, b) => a.price - b.price); return ds.find(d => storeOn(d.storeID)) || ds[0]; }
+function bestDeal(g) { const ds = g.deals.slice().sort((a, b) => a.price - b.price); return ds.find(d => storeOn(d.storeID) && !stockOut(d.dealID)) || ds.find(d => !stockOut(d.dealID)) || ds[0]; }
 function listAdd() {
   const g = curGame.g, b = bestDeal(g);
   S.list.unshift({id:curGame.id, title:curGame.title, appid:curGame.appid || '', thumb:curGame.thumb, ck:curGame.ck, added:Date.now(), now:+b.price, retail:+b.retailPrice, store:b.storeID, dealID:b.dealID, low:g.cheapestPriceEver ? +g.cheapestPriceEver.price : null, was:+b.price});
@@ -1399,7 +1449,7 @@ async function renderList(refresh) {
       <div class="seg" style="margin:12px 0 10px">${[['added', 'Newest'], ['cheap', 'Cheapest'], ['off', 'Best deal'], ['pricey', 'Priciest']].map(([k, l]) => `<button data-lsort="${k}" class="${S.listSort === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="list">${sorted.map(x => { const ck = x.ck || ckey(x.appid, x.title), hitLow = x.low != null && x.now <= x.low + 0.01, off = x.retail > x.now ? Math.round((1 - x.now / x.retail) * 100) : 0;
         return `<div class="lrow" data-ck="${esc(ck)}" data-app="${esc(x.appid)}"><button class="lo" data-game="${x.id}" data-app="${esc(x.appid)}"><div class="img"><img loading="lazy" src="${esc((COMPAT[ck] && COMPAT[ck].header) || img(x.appid, x.thumb))}" onerror="if(this.dataset.f){this.style.visibility='hidden'}else{this.dataset.f=1;this.src='${esc(x.thumb)}'}" alt=""></div>
-          <div class="mid"><div class="t">${esc(x.title)}</div><div class="meta">${storeTag(x.store)}${hitLow ? '<span class="tag low">Lowest ever</span>' : ''}${x.was != null && x.now < x.was - 0.009 ? `<span class="tag low">↓ ${money(x.was - x.now)}</span>` : ''}</div><div class="meta" data-vapp="${esc(ck)}">${vtag(ck)}</div></div>
+          <div class="mid"><div class="t">${esc(x.title)}</div><div class="meta">${x.soldOut ? '<span class="tag b">Out of keys at every store</span>' : storeTag(x.store)}${hitLow ? '<span class="tag low">Lowest ever</span>' : ''}${x.was != null && x.now < x.was - 0.009 ? `<span class="tag low">↓ ${money(x.was - x.now)}</span>` : ''}</div><div class="meta" data-vapp="${esc(ck)}">${vtag(ck)}</div></div>
           <div class="right">${gradeTag(score({now:x.now, low:x.low, off, ck}))}<span class="price${x.now === 0 ? ' free' : ''}">${money(x.now)}</span>${off ? `<span class="off">-${off}%</span>` : ''}</div></button>
           <button class="x" data-lrm="${x.id}" aria-label="Remove">✕</button></div>`; }).join('')}</div>
       <div class="row2" style="margin-top:14px"><button class="btn ghost" data-act="lshare">Share list</button><button class="btn ghost" data-act="lclear">Clear list</button></div>
@@ -1411,7 +1461,7 @@ async function renderList(refresh) {
   try {
     for (let i = 0; i < L.length; i += 25) {
       const chunk = L.slice(i, i + 25), r = await cached(CS + 'games?ids=' + chunk.map(x => x.id).join(','), 10 * 6e4);
-      chunk.forEach(x => { const g = r[x.id]; if (!g || !g.deals || !g.deals.length) return; const b = bestDeal({deals:g.deals}); x.now = +b.price; x.retail = +b.retailPrice; x.store = b.storeID; x.dealID = b.dealID; x.low = g.cheapestPriceEver ? +g.cheapestPriceEver.price : x.low; recordPrice(x.id, x.now); });
+      for (const x of chunk) { const g = r[x.id]; if (!g || !g.deals || !g.deals.length) continue; const b = (await inStockBest(g.deals, d => +d.price)) || bestDeal({deals:g.deals}); x.soldOut = stockOut(b.dealID); x.now = +b.price; x.retail = +b.retailPrice; x.store = b.storeID; x.dealID = b.dealID; x.low = g.cheapestPriceEver ? +g.cheapestPriceEver.price : x.low; recordPrice(x.id, x.now); }
     }
     save(); if (view === 'list') draw();
   } catch (e) { toast('Couldn’t refresh prices'); }
@@ -1445,7 +1495,7 @@ async function bestFor(appid) {
   const r = await cached(CS + 'deals?steamAppID=' + appid + '&sortBy=Price', 6 * 36e5, true);
   const ds = (Array.isArray(r) ? r : []).filter(d => STORES[d.storeID] && (!S.stores || S.stores.includes(d.storeID)));
   if (!ds.length) return null;
-  return ds.reduce((a, d) => +d.salePrice < +a.salePrice ? d : a);
+  return inStockBest(ds, d => +d.salePrice);
 }
 async function findSimilar(force) {
   const seeds = S.list.slice(0, 15); if (!seeds.length) { SIM = null; paintSim(); return; }
@@ -1719,7 +1769,7 @@ async function loadAll(reset) {
     let fresh = Object.values(by); fresh.forEach(d => aseen.add(d.gameID));
     if (grade) fresh.sort((a, b) => dealScore(b).s - dealScore(a).s);
     if (reset) $('#alist').innerHTML = '';
-    inAll = true; $('#alist').insertAdjacentHTML('beforeend', fresh.map(dealCard).join('')); inAll = false;
+    inAll = true; $('#alist').insertAdjacentHTML('beforeend', fresh.map(dealCard).join('')); inAll = false; queueStock(fresh.slice(0, 40));
     fresh.forEach(d => requestCompat(d.steamAppID, d.title)); acount += fresh.length;
     storeAverages(fresh).then(() => refreshGrades()).catch(() => {});
     $('#astat').textContent = acount + ' games' + (grade ? ' · sorted by grade' : ' · ' + ASORTS[S.allSort][0].toLowerCase()) + (S.allSale ? ' · on sale only' : '');

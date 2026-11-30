@@ -1,8 +1,8 @@
 {
  "content": {
-  "v": 17,
+  "v": 18,
   "url": "https://raw.githubusercontent.com/lax5mx-png/neon-vault-updates/main/dealscout/index.html",
-  "sha256": "09a86020f8fb9cb887a9b8f77ae119ed2d1235d69c49bfa540eecd43c464774e",
+  "sha256": "dcd0b95c6b69199d85ff76ac6005eb1c51ecbc40678d6ded6e2255f6cf1c4363",
   "minVc": 2
  },
  "apk": {
@@ -12,5 +12,5 @@
   "sha256": "e5a28fb660eaffdbab9f7f3236e01a599d4a3a20e7322aabd35a5938e7a69d1d",
   "size": 139255
  },
- "notes": "My list now shows Games like your list: similar games to the ones on your list (Steam's \"more like this\" plus shared tags), ranked by how close they are, Steam reviews and today's price, with a top pick and Get it now / Wait advice. Only games that run on your laptop and that you don't own."
+ "notes": "DealScout now checks whether key shops (Gamebillet, Fanatical, GreenManGaming, Gamesplanet, IndieGala, WinGameStore, GamersGate, DreamGame) still have keys. Sold-out deals are hidden from the deals lists, marked Sold out on game pages, and best prices on My list and Games like your list skip them."
 }
