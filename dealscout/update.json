@@ -1,8 +1,8 @@
 {
  "content": {
-  "v": 20,
+  "v": 21,
   "url": "https://raw.githubusercontent.com/lax5mx-png/neon-vault-updates/main/dealscout/index.html",
-  "sha256": "24a0927471c0343ee825437049405b2cb28a406dee8929fda778d46519b23b87",
+  "sha256": "8cf5d1a6806fa558f020e5aa45070274498a1cf66e790c362a1bc91a71aaec57",
   "minVc": 2
  },
  "apk": {
@@ -12,5 +12,5 @@
   "sha256": "e5a28fb660eaffdbab9f7f3236e01a599d4a3a20e7322aabd35a5938e7a69d1d",
   "size": 139255
  },
- "notes": "Cleaner, simpler look. Every deal shows the discount, today's price and what it usually costs. Game pages open with Usually → Now → Discount and a plain answer (Good time to buy / Not really on sale / Wait), then where to buy. Laptop details and the deal grade are tucked under one tap."
+ "notes": "Every game card now shows its discount measured against what it usually sells for, with the usual price right under it, without opening the game: on Deals, All games, Free, search results, My list and the Watchlist. Usual prices load several times faster, starting with the games on your screen."
 }

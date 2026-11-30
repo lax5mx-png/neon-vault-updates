@@ -1015,10 +1015,12 @@ async function yearAverages(deals, progress) {
 }
 /* background: keep checking every remaining game at a gentle pace (about 35 a minute) */
 let bgQ = [], bgOn = false, dshown = [];
-function queueYear(deals) {
+function queueYear(deals, front) {
   if (!S.itadKey) return;
-  const have = new Set(bgQ.map(d => d.gameID));
-  deals.forEach(d => { if (!TAVG[d.gameID] && !have.has(d.gameID)) { have.add(d.gameID); bgQ.push(d); } });
+  // games on the screen you're looking at go to the front of the line
+  const add = deals.filter(d => d && d.gameID && !TAVG[d.gameID]), ids = new Set(add.map(d => d.gameID));
+  if (front) { bgQ = bgQ.filter(d => !ids.has(d.gameID)); bgQ.unshift(...add.filter((d, i) => add.findIndex(x => x.gameID === d.gameID) === i)); }
+  else { const have = new Set(bgQ.map(d => d.gameID)); add.forEach(d => { if (!have.has(d.gameID)) { have.add(d.gameID); bgQ.push(d); } }); }
   runYearQueue();
 }
 function yearStat() {
@@ -1030,20 +1032,23 @@ function yearStat() {
 async function runYearQueue() {
   if (bgOn) return; bgOn = true;
   try { await itadIds(bgQ.filter(d => d.steamAppID).map(d => d.steamAppID)); } catch (e) {}
-  while (bgQ.length && S.itadKey) {
-    if (Date.now() < itadCool) { yearStat(); await wait(Math.min(15000, itadCool - Date.now() + 500)); continue; }
-    const d = bgQ[0];
-    if (TAVG[d.gameID]) { bgQ.shift(); continue; }
-    try { await fetchYear(d); bgQ.shift(); }
-    catch (e) { if (/429/.test(String(e))) { itadCool = Date.now() + 150000; continue; } bgQ.shift(); TAVG[d.gameID] = {a:0, n:0, t:Date.now()}; }
-    saveTavg(); refreshCard(d); yearStat();
-    if (!bgQ.length) resortShown();
-    await wait(1700);
-  }
+  // three at a time so the usual prices on screen fill in within seconds; backs off if IsThereAnyDeal says slow down
+  await Promise.all([0, 1, 2].map(async w => { await wait(w * 250);
+    while (bgQ.length && S.itadKey) {
+      if (Date.now() < itadCool) { yearStat(); await wait(Math.min(15000, itadCool - Date.now() + 500)); continue; }
+      const d = bgQ.shift();
+      if (TAVG[d.gameID]) continue;
+      try { await fetchYear(d); }
+      catch (e) { if (/429/.test(String(e))) { itadCool = Date.now() + 150000; bgQ.unshift(d); continue; } TAVG[d.gameID] = {a:0, n:0, t:Date.now()}; }
+      saveTavg(); refreshCard(d); yearStat();
+      if (!bgQ.length) resortShown();
+      await wait(450);
+    } }));
   bgOn = false; yearStat();
 }
 function refreshCard(d) {
-  document.querySelectorAll('.deal[data-game="' + d.gameID + '"]').forEach(el => { const keep = el.style.display; el.outerHTML = dealCard(DEAL[el.dataset.deal] || d); });
+  document.querySelectorAll('.deal[data-game="' + d.gameID + '"]').forEach(el => { if (el.dataset.now != null && !el.dataset.deal) { const r = el.querySelector('.right'); if (r) r.innerHTML = offHtml(el.dataset.now, usualOf(d.gameID), 0, d.gameID); return; } if (!DEAL[el.dataset.deal] && !d.salePrice) return; const sc = el.dataset.sc, h = dealCard(DEAL[el.dataset.deal] || d); el.outerHTML = sc ? h.replace('<button class="deal"', `<button class="deal" data-sc="${sc}"`) : h; });
+  if (view === 'watch') { clearTimeout(refreshCard.w); refreshCard.w = setTimeout(() => { if (view === 'watch') renderWatch(false); }, 600); }
   if (view === 'list') { clearTimeout(refreshCard.t); refreshCard.t = setTimeout(() => { if (view === 'list') renderList(false); }, 600); }
   if (curGame && sheetOpen && curGame.id === d.gameID) renderGame();
 }
@@ -1107,7 +1112,7 @@ async function loadDeals(reset) {
     $('#dlist').insertAdjacentHTML('beforeend', fresh.map(dealCard).join('')); queueStock(fresh.slice(0, 40));
     fresh.forEach(d => requestCompat(d.steamAppID, d.title));
     dcount += fresh.length;
-    if (S.itadKey) queueYear(fresh);
+    if (S.itadKey) queueYear(fresh, true);
     if (!PRESETS[S.preset].avg) storeAverages(fresh).then(() => { refreshGrades(); if (S.itadKey && S.sortGrade) yearAverages(fresh, () => {}).then(() => refreshGrades()).catch(() => {}); }); else refreshGrades();
     if (PRESETS[S.preset].avg && S.itadKey) setTimeout(yearStat, 0);
     $('#dstat').textContent = S.sortGrade ? dcount + ' deals · best value first (discount, reviews and your laptop)' : PRESETS[S.preset].avg ? dcount + ' deals · ranked by how far below ' + (S.itadKey ? 'the price they usually sell for' : 'the average price across stores') : dcount + ' deals from ' + (S.stores || []).length + ' official stores';
@@ -1230,9 +1235,9 @@ async function doSearch(q) {
   try {
     const r = await cached(CS + 'games?title=' + encodeURIComponent(q) + '&limit=30', 6e5);
     if (!r.length) { $('#dlist').innerHTML = '<div class="empty"><h3>No games found</h3><p>Check the spelling, or try fewer words.</p></div>'; return; }
-    $('#dlist').innerHTML = r.map(g => `<button class="deal" data-game="${g.gameID}" data-app="${g.steamAppID || ''}"><div class="img"><img loading="lazy" src="${esc(img(g.steamAppID, g.thumb))}" onerror="if(this.dataset.f){this.style.visibility='hidden'}else{this.dataset.f=1;this.src='${esc(g.thumb)}'}" alt=""></div>
+    $('#dlist').innerHTML = r.map(g => `<button class="deal" data-game="${g.gameID}" data-now="${g.cheapest}" data-app="${g.steamAppID || ''}"><div class="img"><img loading="lazy" src="${esc(img(g.steamAppID, g.thumb))}" onerror="if(this.dataset.f){this.style.visibility='hidden'}else{this.dataset.f=1;this.src='${esc(g.thumb)}'}" alt=""></div>
       <div class="mid"><div class="t">${esc(g.external)}</div><div class="meta">${isOwned(g.steamAppID, g.external, g.gameID) ? '<span class="tag own">✓ You own this</span>' : '<span class="tag store">Cheapest now</span>'}</div><div class="meta" data-vapp="${esc(ckey(g.steamAppID, g.external))}">${vtag(ckey(g.steamAppID, g.external))}</div></div>
-      <div class="right"><span class="price">${money(g.cheapest)}</span><span class="was" style="text-decoration:none">see all stores</span></div></button>`).join('');
+      <div class="right">${offHtml(g.cheapest, usualOf(g.gameID), 0, g.gameID)}</div></button>`).join(''); if (S.itadKey) queueYear(r.map(g => ({gameID:g.gameID, steamAppID:g.steamAppID, title:g.external})), true);
     r.forEach(g => requestCompat(g.steamAppID, g.external));
   } catch (e) { $('#dlist').innerHTML = '<div class="empty"><h3>Search failed</h3><p>Check your internet connection.</p></div>'; }
 }
@@ -1472,7 +1477,7 @@ async function loadFree() {
       <span class="gpw">${x.worth ? 'Normally ' + money(x.worth) : 'Free'}${x.end ? ' · ends ' + fdate(x.end) : ''}</span>
       ${x.how ? `<details><summary>How to claim</summary><p>${esc(x.how).replace(/\n/g, '<br>')}</p></details>` : ''}</div>
       <button class="btn sm" data-open="${esc(x.url)}">Claim</button></div>`; }).join('') + '</div>';
-  if (others.length) h += `<div class="sec"><h2>Free at other stores</h2><span>Limited time</span></div><div class="list">` + others.map(dealCard).join('') + '</div>';
+  if (others.length) h += `<div class="sec"><h2>Free at other stores</h2><span>Limited time</span></div><div class="list">` + others.map(dealCard).join('') + '</div>' + (S.itadKey ? (queueYear(others, true), '') : '') + '';
   h += `<p class="note">You need a free Epic Games account and the Epic launcher to play Epic freebies. Claiming takes a minute and the game stays in your library for good. Other giveaways come from GamerPower; Claim opens the giveaway page, and you sign in to that store to get the game.</p>`;
   $('#flist').innerHTML = h; others.forEach(d => requestCompat(d.steamAppID, d.title));
 }
@@ -1756,7 +1761,7 @@ async function showBatch() {
       P.at++; out.push(d);
       if (!cardHidden({dataset:{ck:ckey(d.steamAppID, d.title), app:d.steamAppID || '', title:d.title, game:d.gameID}})) vis++;
     }
-    out.sort(rank);
+    out.sort(rank); if (S.itadKey) queueYear(out, true);
     const box = $('#alist'), cards = () => [...box.querySelectorAll('.deal[data-sc]')];
     inAll = true;
     for (const d of out) {
@@ -1847,9 +1852,9 @@ async function renderWatch(refresh) {
   if (!n) { $('#wlist').innerHTML = '<div class="empty"><h3>Nothing on your watchlist</h3><p>Open any game and tap “Watch price”. DealScout checks once a day and tells you when it hits your price.</p></div>'; updateDots(); return; }
   const draw = () => { $('#wlist').innerHTML = S.watch.map(w => { const hit = w.now != null && w.now <= w.target;
     return `<button class="wrow${hit ? ' hit' : ''}" data-game="${w.id}" data-app="${w.appid || ''}"><div class="img"><img loading="lazy" src="${esc(img(w.appid, w.thumb))}" onerror="if(this.dataset.f){this.style.visibility='hidden'}else{this.dataset.f=1;this.src='${esc(w.thumb)}'}" alt=""></div>
-      <div class="mid"><b>${esc(w.title)}</b><span>Target ${money(w.target)}${w.low != null ? ' · lowest ever ' + money(w.low) : ''}</span>${w.lowAlert ? '<span class="lowa">🔔 New-low alert on</span>' : ''}</div>
+      <div class="mid"><b>${esc(w.title)}</b><span>${usualOf(w.id) && w.now != null ? (offVs(w.now, usualOf(w.id)) > 0 ? '<b class="r-hi">' + offVs(w.now, usualOf(w.id)) + '% off</b> its usual ' + money(usualOf(w.id)) : 'Usually ' + money(usualOf(w.id))) + ' · ' : ''}Target ${money(w.target)}${w.low != null ? ' · lowest ever ' + money(w.low) : ''}</span>${w.lowAlert ? '<span class="lowa">🔔 New-low alert on</span>' : ''}</div>
       <div class="right" style="display:flex;flex-direction:column;align-items:flex-end"><span class="price${hit ? ' free' : ''}">${w.now != null ? money(w.now) : '…'}</span>${hit ? '<span class="tag g">At your price</span>' : w.now != null ? `<span class="was" style="text-decoration:none">${money(w.now - w.target)} to go</span>` : ''}</div></button>`; }).join(''); updateDots(); };
-  draw();
+  draw(); if (S.itadKey) queueYear(S.watch.map(w => ({gameID:w.id, steamAppID:w.appid, title:w.title})), true);
   if (!refresh) return;
   try {
     for (let i = 0; i < n; i += 25) {
