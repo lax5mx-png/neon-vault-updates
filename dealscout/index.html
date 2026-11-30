@@ -408,10 +408,14 @@ const fdate = d => { const x = new Date(d); return MON[x.getMonth()] + ' ' + x.g
 
 /* ---------- networking (native bridge on Android, fetch in a browser) ---------- */
 let rid = 0; const pend = {};
-window.__httpCb = (id, code, body) => { const p = pend[id]; if (!p) return; delete pend[id]; if (code >= 200 && code < 300) { try { p.res(JSON.parse(body)); } catch (e) { p.rej(new Error('Bad response')); } } else p.rej(new Error(code ? 'HTTP ' + code : (body || 'No connection'))); };
+window.__httpCb = (id, code, body) => { const p = pend[id]; if (!p) return; delete pend[id]; if (code >= 200 && code < 300) { if (p.text) { p.res(String(body || '')); return; } try { p.res(JSON.parse(body)); } catch (e) { p.rej(new Error('Bad response')); } } else p.rej(new Error(code ? 'HTTP ' + code : (body || 'No connection'))); };
 function get(url) {
   if (A && A.http) return new Promise((res, rej) => { const id = 'r' + (++rid); pend[id] = {res, rej}; A.http(id, url); setTimeout(() => { if (pend[id]) { delete pend[id]; rej(new Error('Timed out')); } }, 30000); });
   return fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+}
+function getText(url) {
+  if (A && A.http) return new Promise((res, rej) => { const id = 'r' + (++rid); pend[id] = {res, rej, text:true}; A.http(id, url); setTimeout(() => { if (pend[id]) { delete pend[id]; rej(new Error('Timed out')); } }, 30000); });
+  return fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); });
 }
 function post(url, body) {
   const b = JSON.stringify(body);
@@ -1399,10 +1403,10 @@ async function renderList(refresh) {
           <div class="right">${gradeTag(score({now:x.now, low:x.low, off, ck}))}<span class="price${x.now === 0 ? ' free' : ''}">${money(x.now)}</span>${off ? `<span class="off">-${off}%</span>` : ''}</div></button>
           <button class="x" data-lrm="${x.id}" aria-label="Remove">✕</button></div>`; }).join('')}</div>
       <div class="row2" style="margin-top:14px"><button class="btn ghost" data-act="lshare">Share list</button><button class="btn ghost" data-act="lclear">Clear list</button></div>
-      <p class="note">Tap a game to compare stores and buy. When you’ve bought one, open it and tap “I bought it” to take it off your list.</p><div id="lbund">${bundleHtml()}</div>`;
+      <p class="note">Tap a game to compare stores and buy. When you’ve bought one, open it and tap “I bought it” to take it off your list.</p><div id="lsim">${simHtml()}</div><div id="lbund">${bundleHtml()}</div>`;
     L.forEach(x => requestCompat(x.appid, x.title)); updateDots();
   };
-  draw(); if (refresh) findBundles();
+  draw(); if (refresh) { findBundles(); findSimilar(); }
   if (!refresh) return;
   try {
     for (let i = 0; i < L.length; i += 25) {
@@ -1412,6 +1416,109 @@ async function renderList(refresh) {
     save(); if (view === 'list') draw();
   } catch (e) { toast('Couldn’t refresh prices'); }
 }
+/* ---------- games like the ones on your list: Steam's "more like this" for each game, plus shared Steam tags ---------- */
+let SIM = null; // {busy, done, list:[{appid, title, like:[titles], d (best deal), gr (grade), s}], err}
+const simKey = () => S.list.map(x => x.id).sort().join(',');
+function lsCache(k, ttl) { const v = lsGet('c:' + k); return v && Date.now() - v.t < ttl ? v.d : undefined; }
+async function moreLike(appid) {
+  const k = 'morelike:' + appid, hit = lsCache(k, 3 * 864e5 - 6e4); if (hit) return hit;
+  let ids = [];
+  try {
+    const h = await getText('https://store.steampowered.com/recommended/morelike/app/' + appid + '/?l=english&cc=us');
+    const seen = new Set(); for (const m of h.matchAll(/data-ds-appid="(\d+)"/g)) { if (m[1] !== String(appid) && !seen.has(m[1])) { seen.add(m[1]); ids.push(m[1]); } }
+    ids = ids.slice(0, 24);
+  } catch (e) {}
+  if (ids.length) lsSet('c:' + k, {t:Date.now(), d:ids});
+  return ids;
+}
+let TAGIDS = null;
+async function tagIds() { if (TAGIDS) return TAGIDS; const r = await cached('https://store.steampowered.com/tagdata/populartags/english', 7 * 864e5, true); TAGIDS = {}; (r || []).forEach(t => TAGIDS[t.name] = t.tagid); return TAGIDS; }
+const BLAND = new Set(['Indie', 'Singleplayer', 'Action', 'Adventure', 'Casual', 'Simulation', 'Strategy', 'RPG', 'Multiplayer', '2D', '3D', 'Great Soundtrack', 'Atmospheric', 'Colorful', 'Cute', 'Free to Play', 'Early Access', 'Funny', 'Story Rich', 'Controller', 'Steam Achievements', 'Full controller support', 'Family Friendly', 'Difficult', 'Fantasy', 'Sci-fi', 'Exploration', 'Pixel Graphics', 'Stylized', 'Relaxing', 'Classic', 'Female Protagonist', 'Anime', 'First-Person', 'Third Person', 'Realistic', 'Character Customization', 'Replay Value']);
+async function tagsOf(appid) { try { const r = await cached('https://steamspy.com/api.php?request=appdetails&appid=' + appid, 7 * 864e5, true); const t = r && r.tags && !Array.isArray(r.tags) ? r.tags : {}; return Object.entries(t).sort((a, b) => b[1] - a[1]).map(x => x[0]).slice(0, 12); } catch (e) { return []; } }
+async function byTags(names) {
+  const T = await tagIds().catch(() => ({})), ids = names.map(n => T[n]).filter(Boolean).slice(0, 3); if (ids.length < 2) return [];
+  const r = await cached('https://store.steampowered.com/search/results/?query&start=0&count=40&tags=' + ids.join(',') + '&category1=998&infinite=1&cc=us&l=english', 864e5, true);
+  const out = [], h = r && r.results_html || ''; for (const m of h.matchAll(/data-ds-appid="(\d+)"/g)) if (!out.includes(m[1])) out.push(m[1]);
+  return out.slice(0, 30);
+}
+async function bestFor(appid) {
+  const r = await cached(CS + 'deals?steamAppID=' + appid + '&sortBy=Price', 6 * 36e5, true);
+  const ds = (Array.isArray(r) ? r : []).filter(d => STORES[d.storeID] && (!S.stores || S.stores.includes(d.storeID)));
+  if (!ds.length) return null;
+  return ds.reduce((a, d) => +d.salePrice < +a.salePrice ? d : a);
+}
+async function findSimilar(force) {
+  const seeds = S.list.slice(0, 15); if (!seeds.length) { SIM = null; paintSim(); return; }
+  const key = simKey();
+  if (!force && SIM && SIM.key === key && (SIM.busy || Date.now() - SIM.t < 6 * 36e5)) { paintSim(); return; }
+  SIM = {busy:true, key, t:Date.now(), list:(SIM && SIM.key === key && SIM.list) || [], err:''}; paintSim();
+  const votes = {}, like = {}, tagW = {}, mineIds = new Set();
+  const skip = id => mineIds.has(String(id)) || isOwned(id, '', '') || S.watch.some(w => String(w.appid) === String(id)) || (S.nope || []).some(x => String(x.appid) === String(id));
+  for (const x of seeds) { const c = COMPAT[x.ck || ckey(x.appid, x.title)], id = (c && c.sid) || x.appid; if (id) mineIds.add(String(id)); }
+  for (const x of seeds) {
+    const c = COMPAT[x.ck || ckey(x.appid, x.title)], id = (c && c.sid) || x.appid; if (!id) continue;
+    const ids = await moreLike(id);
+    ids.forEach((a, i) => { if (skip(a)) return; votes[a] = (votes[a] || 0) + (1 - i / 30); (like[a] = like[a] || new Set()).add(x.title); });
+    (await tagsOf(id)).filter(t => !BLAND.has(t)).slice(0, 6).forEach((t, i) => tagW[t] = (tagW[t] || 0) + (6 - i));
+  }
+  // shared tags across your list (e.g. Roguelike + Deckbuilding) find games Steam's pages miss
+  const top = Object.entries(tagW).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+  for (const combo of [top.slice(0, 2), [top[0], top[2]], [top[1], top[2]], top.slice(0, 3)]) {
+    if (combo.filter(Boolean).length < 2) continue;
+    (await byTags(combo.filter(Boolean)).catch(() => [])).forEach((a, i) => { if (skip(a)) return; votes[a] = (votes[a] || 0) + .6 * (1 - i / 40); (like[a] = like[a] || new Set()).add('tags:' + combo.filter(Boolean).join(' + ')); });
+  }
+  const cand = Object.keys(votes).sort((a, b) => votes[b] - votes[a]).slice(0, 36);
+  if (!cand.length) { SIM = {busy:false, key, t:Date.now(), list:[], err:'Couldn’t reach Steam to find similar games. Try again in a bit.'}; paintSim(); return; }
+  const vmax = votes[cand[0]], out = [];
+  for (const a of cand) {
+    try {
+      const d = await bestFor(a); if (!d) continue;
+      const ck = requestCompat(a, d.title); if (isOwned(a, d.title, d.gameID) || S.list.some(x => x.id === d.gameID)) continue;
+      out.push({appid:a, title:d.title, d, ck, sim:Math.round(100 * Math.min(1, votes[a] / vmax)), like:[...like[a]]});
+      if (out.length % 6 === 0) { SIM.list = rankSim(out); paintSim(); }
+    } catch (e) {}
+  }
+  try { for (let i = 0; i < out.length; i += 25) { const ch = out.slice(i, i + 25), r = await cached(CS + 'games?ids=' + ch.map(x => x.d.gameID).join(','), 6 * 36e5); ch.forEach(x => { const g = r && r[x.d.gameID]; if (g && g.cheapestPriceEver) { x.low = +g.cheapestPriceEver.price; LOW[x.d.gameID] = x.low; } }); } } catch (e) {}
+  SIM = {busy:false, key, t:Date.now(), list:rankSim(out), err:out.length ? '' : 'No similar games on sale at your stores right now.'}; paintSim();
+  setTimeout(() => { if (SIM && !SIM.busy) { SIM.list = rankSim(SIM.list); paintSim(); } }, 8000);
+}
+function simGrade(x) { const d = x.d; return score({now:d.salePrice, low:x.low || LOW[d.gameID], off:Math.round(+d.savings), dr:d.dealRating, pct:d.steamRatingPercent, cnt:d.steamRatingCount, meta:+d.metacriticScore, ck:x.ck}); }
+function rankSim(L) {
+  L.forEach(x => { x.gr = simGrade(x); const v = COMPAT[x.ck] && !COMPAT[x.ck].none ? verdict(COMPAT[x.ck]) : null; x.bad = v && v.k === 'b';
+    const pct = +x.d.steamRatingPercent || 0; x.s = .45 * x.sim + .35 * (pct ? pct : 60) + .2 * x.gr.price - (x.bad ? 100 : 0); });
+  return L.filter(x => !x.bad).sort((a, b) => b.s - a.s).slice(0, 15);
+}
+function simAdvice(x) {
+  const d = x.d, now = +d.salePrice, low = x.low || LOW[d.gameID] || null, off = Math.round(+d.savings), pct = +d.steamRatingPercent || 0;
+  if (now === 0) return ['Free right now', 'good'];
+  if (low && now <= low * 1.05) return ['Get it now: lowest price ever', 'good'];
+  if (off >= 50 && x.gr.price >= 70) return ['Get it now: ' + off + '% off', 'good'];
+  if (low && now > low * 1.4) return ['Wait: it often drops to ' + money(low), 'wait'];
+  if (pct >= 90) return ['Worth it at this price', 'ok'];
+  return ['Fair price', 'ok'];
+}
+function likeText(x) {
+  const t = x.like.filter(l => !l.startsWith('tags:')), g = x.like.find(l => l.startsWith('tags:'));
+  if (t.length) return 'Like ' + t.slice(0, 2).join(' and ') + (t.length > 2 ? ' + ' + (t.length - 2) + ' more' : '');
+  return g ? 'Shares ' + g.slice(5) + ' with your list' : '';
+}
+function simHtml() {
+  if (!S.list.length) return '';
+  let h = '<div class="sec"><h2>Games like your list</h2><span>From Steam’s similar games</span></div>';
+  if (!SIM || (SIM.busy && !SIM.list.length)) return h + '<div class="spin"></div><p class="note" style="text-align:center">Finding games similar to the ones on your list…</p>';
+  if (!SIM.list.length) return h + `<p class="note">${esc(SIM.err || 'Nothing found yet.')}</p>`;
+  const top = SIM.list.slice(0, 3), rest = SIM.list.slice(3);
+  const row = (x, i) => { const [adv, k] = simAdvice(x), d = x.d, off = Math.round(+d.savings), pct = +d.steamRatingPercent || 0;
+    return `<div class="lrow" data-ck="${esc(x.ck)}" data-app="${esc(x.appid)}"><button class="lo" data-game="${esc(d.gameID)}" data-app="${esc(x.appid)}"><div class="img"><img loading="lazy" src="${esc((COMPAT[x.ck] && COMPAT[x.ck].header) || img(x.appid, d.thumb))}" onerror="if(this.dataset.f){this.style.visibility='hidden'}else{this.dataset.f=1;this.src='${esc(d.thumb)}'}" alt=""></div>
+      <div class="mid"><div class="t">${i < 3 ? '<span style="color:var(--acc)">★</span> ' : ''}${esc(x.title)}</div><div style="font-size:12px;color:var(--mute);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(likeText(x))}</div><div class="meta">${pct ? `<span class="tag ${pct >= 80 ? 'g' : 'u'}">${pct}% liked</span>` : ''}</div>
+      <div class="meta" data-vapp="${esc(x.ck)}">${vtag(x.ck)}</div><div class="meta"><span class="tag ${k === 'good' ? 'low' : k === 'wait' ? 'u' : 'store'}">${esc(adv)}</span>${storeTag(d.storeID)}</div></div>
+      <div class="right">${gradeTag(x.gr)}<span class="price${+d.salePrice === 0 ? ' free' : ''}">${money(d.salePrice)}</span>${off ? `<span class="off">-${off}%</span>` : ''}</div></button></div>`; };
+  const pick = top[0], [pa] = simAdvice(pick);
+  return h + `<p class="note">Top pick: <b>${esc(pick.title)}</b>. ${esc(likeText(pick))}, ${pick.d.steamRatingPercent ? pick.d.steamRatingPercent + '% of Steam players like it' : 'well reviewed'}, and it ${COMPAT[pick.ck] && !COMPAT[pick.ck].none && verdict(COMPAT[pick.ck]).tier === 'low' ? 'runs on medium settings' : 'runs'} on your laptop. ${esc(pa)}.</p>
+    <div class="list">${top.map(row).join('')}</div>${rest.length ? `<div class="sec" style="margin-top:14px"><h2 style="font-size:15px">More like your list</h2></div><div class="list">${rest.map((x, i) => row(x, i + 3)).join('')}</div>` : ''}
+    ${SIM.busy ? '<p class="note">Still checking more games…</p>' : `<div class="row2" style="margin-top:10px"><button class="btn ghost" data-act="simre">Find more</button></div>`}`;
+}
+function paintSim() { const el = $('#lsim'); if (el && view === 'list') el.innerHTML = simHtml(); }
 /* ---------- bundles that include games on your list or watchlist (IsThereAnyDeal) ---------- */
 let BUND = null; // {busy, list:[{b, mine:[titles]}], err}
 async function findBundles() {
@@ -1822,6 +1929,7 @@ document.addEventListener('click', e => {
   else if (a === 'resort') { dshown = dshown.slice().sort(byReal); $('#dlist').innerHTML = dshown.map(dealCard).join(''); applyVis(); $('#main').scrollTop = 0; yearStat(); }
   else if (a === 'budget') openSheet(`<div class="pad"><h2>Budget</h2><p class="sub">See how your list compares with what you want to spend.</p><label class="f" for="bud">Budget ($)</label><input class="inp" id="bud" type="number" inputmode="decimal" min="0" step="1" value="${S.budget || ''}" placeholder="e.g. 60"><div class="chips">${[20, 40, 60, 100].map(v => `<button class="chip" onclick="document.getElementById('bud').value=${v}">$${v}</button>`).join('')}</div><div class="row2"><button class="btn ghost" data-act="close">Cancel</button><button class="btn" data-act="budget2">Save</button></div><p class="note">Leave it empty to remove the budget.</p></div>`);
   else if (a === 'lshare') shareList();
+  else if (a === 'simre') { findSimilar(true); }
   else if (a === 'lclear') { if (confirmClear) { S.list = []; save(); renderList(); confirmClear = false; toast('List cleared'); } else { confirmClear = true; toast('Tap Clear list again to remove all ' + S.list.length + ' games'); setTimeout(() => confirmClear = false, 3500); } }
   else if (a === 'retry') loadDeals(true);
   else if (a === 'freeretry') loadFree();
