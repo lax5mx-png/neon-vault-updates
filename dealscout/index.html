@@ -959,9 +959,9 @@ async function itadIds(appids) {
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let itadCool = 0; // when IsThereAnyDeal asks us to slow down, leave it alone for a couple of minutes
 // The price a game USUALLY sells for (what "% off" is measured against, instead of the store's list price):
-// for each day of the past year, the cheapest price at any store that day (only stores you have switched on),
-// then the middle value (median) of all those days. A one-week sale barely moves it, and a game that sits at
-// 70% off at a key shop all year has a low usual price, so "70% off" there isn't shown as a real discount.
+// for each day of the past year, the typical price across the stores selling it that day (the middle store, so one
+// key shop that's always cheap or one store at full price doesn't decide it), then the middle value of all those days.
+// A one-week sale barely moves it, and a key shop's permanent "70% off" isn't counted as a real discount.
 function yearAvg(h) {
   const now = Date.now(), from = now - 365 * 864e5, by = {};
   const csOff = new Set(Object.entries(STORES).filter(([id]) => S.stores && !S.stores.includes(id)).map(([, s]) => shopKey(s.name)));
@@ -978,18 +978,18 @@ function yearAvg(h) {
   if (!shops.length) return null;
   const days = [];
   for (let t = from + 432e5; t < now; t += 864e5) {
-    let m = Infinity;
-    for (const sh of shops) { if (t < sh.start) continue; while (sh.i < sh.ev.length && sh.ev[sh.i].t <= t) sh.cur = sh.ev[sh.i++].p; if (sh.cur < m) m = sh.cur; }
-    if (m < Infinity) days.push(m);
+    const ps = [];
+    for (const sh of shops) { if (t < sh.start) continue; while (sh.i < sh.ev.length && sh.ev[sh.i].t <= t) sh.cur = sh.ev[sh.i++].p; ps.push(sh.cur); }
+    if (ps.length) { ps.sort((a, b) => a - b); const h = ps.length >> 1; days.push(ps.length % 2 ? ps[h] : (ps[h - 1] + ps[h]) / 2); }
   }
   if (days.length < 30) return null;                                                // too new to know its usual price
   days.sort((a, b) => a - b);
   const mid = days.length >> 1, usual = days.length % 2 ? days[mid] : (days[mid - 1] + days[mid]) / 2;
   return {avg:usual, n:shops.length, days:days.length};
 }
-let TAVG = lsGet('tavg.v2') || {};
+let TAVG = lsGet('tavg.v3') || {};
 for (const k in TAVG) if (Date.now() - TAVG[k].t > 3 * 864e5) delete TAVG[k];
-let tavgT = 0; const saveTavg = () => { clearTimeout(tavgT); tavgT = setTimeout(() => lsSet('tavg.v2', TAVG), 500); };
+let tavgT = 0; const saveTavg = () => { clearTimeout(tavgT); tavgT = setTimeout(() => lsSet('tavg.v3', TAVG), 500); };
 const histSince = () => new Date(Date.now() - 456 * 864e5).toISOString().slice(0, 10) + 'T00:00:00Z';
 async function fetchYear(d) {
   // returns true when done (saved or nothing to find), false when asked to slow down
@@ -1026,7 +1026,7 @@ function queueYear(deals, front) {
 function yearStat() {
   if (view !== 'deals' || searchMode || !PRESETS[S.preset].avg) return;
   const all = dshown.concat(dpool), missing = all.filter(d => !TAVG[d.gameID]).length, el = $('#dstat');
-  const base = dcount + ' deals · ranked by how far below the price they usually sell for (past year, cheapest of your stores)';
+  const base = dcount + ' deals · ranked by how far below the price they usually sell for (typical price across stores, past year)';
   el.textContent = missing ? base + ' · checking usual prices: ' + (all.length - missing) + ' of ' + all.length + (Date.now() < itadCool ? ' (pausing briefly)' : '') : base;
 }
 async function runYearQueue() {

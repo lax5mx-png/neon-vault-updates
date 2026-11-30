@@ -1,8 +1,8 @@
 {
  "content": {
-  "v": 21,
+  "v": 22,
   "url": "https://raw.githubusercontent.com/lax5mx-png/neon-vault-updates/main/dealscout/index.html",
-  "sha256": "8cf5d1a6806fa558f020e5aa45070274498a1cf66e790c362a1bc91a71aaec57",
+  "sha256": "6cca2277e02a2ca4ec1e77c8dd96c0706c20d543c0f01a16d410e7bb304aedba",
   "minVc": 2
  },
  "apk": {
@@ -12,5 +12,5 @@
   "sha256": "e5a28fb660eaffdbab9f7f3236e01a599d4a3a20e7322aabd35a5938e7a69d1d",
   "size": 139255
  },
- "notes": "Every game card now shows its discount measured against what it usually sells for, with the usual price right under it, without opening the game: on Deals, All games, Free, search results, My list and the Watchlist. Usual prices load several times faster, starting with the games on your screen."
+ "notes": "Fixed usual prices coming out too low (and deals showing as above usual): the usual price is now the typical price across the stores selling a game on most days of the past year, instead of the single cheapest key shop. Usual prices are recalculated."
 }
